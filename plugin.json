@@ -1,0 +1,7 @@
+{
+  "name": "git-bash-shell",
+  "displayName": "Git Bash Shell (Windows)",
+  "version": "1.0.0",
+  "description": "Routes Antigravity run_command tool calls on Windows through Git Bash via a PreToolUse hook and companion Bash rules.",
+  "disabled": true
+}
