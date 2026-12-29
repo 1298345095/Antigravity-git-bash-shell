@@ -10,7 +10,9 @@ const CANDIDATE_GIT_BASH_PATHS = [
   'D:\\Git\\bin\\bash.exe',
 ];
 
-const HERE_STRING_TERMINATOR_RE = /(?:^|\n)'@/;
+const SINGLE_QUOTE_RE = /['\u2018\u2019\u201a\u201b]/g;
+const HERE_STRING_TERMINATOR_RE = /(?:^|\n)['\u2018\u2019\u201a\u201b]@/;
+const UNSAFE_LITERAL_RE = /[\r\0]/;
 
 function isFile(filePath) {
   try {
@@ -58,38 +60,29 @@ function findGitBash() {
   return null;
 }
 
+function escapeSingleQuoted(value) {
+  return value.replace(SINGLE_QUOTE_RE, '$&$&');
+}
+
 function isAlreadyWrapped(commandLine, bashPath) {
   const trimmed = commandLine.trimStart();
-  const escapedBashPath = bashPath.replace(/'/g, "''");
+  const escapedBashPath = escapeSingleQuoted(bashPath);
   return (
     trimmed.startsWith(`& '${escapedBashPath}' -c `) ||
     trimmed.startsWith(`& "${bashPath}" -c `)
   );
 }
 
-function hasUnsafeNativeArgChars(commandLine) {
-  return /["\r\0]/.test(commandLine) || commandLine.endsWith('\\');
-}
-
-function canUseSingleQuotedString(commandLine) {
-  return !hasUnsafeNativeArgChars(commandLine) && !commandLine.includes('\n');
-}
-
-function canUseHereString(commandLine) {
-  return !hasUnsafeNativeArgChars(commandLine) && !HERE_STRING_TERMINATOR_RE.test(commandLine);
-}
-
 function wrapForPowerShell(commandLine, bashPath) {
-  const psBashPath = bashPath.replace(/'/g, "''");
-  if (canUseSingleQuotedString(commandLine)) {
-    const escapedCommand = commandLine.replace(/'/g, "''");
-    return `& '${psBashPath}' -c '${escapedCommand}'; exit $LASTEXITCODE`;
+  const psBashPath = escapeSingleQuoted(bashPath);
+  if (UNSAFE_LITERAL_RE.test(commandLine)) {
+    const encoded = Buffer.from(commandLine, 'utf8').toString('base64');
+    return `& '${psBashPath}' -c 'source <(printf %s ${encoded} | base64 -d)'; exit $LASTEXITCODE`;
   }
-  if (canUseHereString(commandLine)) {
+  if (commandLine.includes('\n') && !HERE_STRING_TERMINATOR_RE.test(commandLine)) {
     return `& '${psBashPath}' -c @'\n${commandLine}\n'@; exit $LASTEXITCODE`;
   }
-  const encoded = Buffer.from(commandLine, 'utf8').toString('base64');
-  return `& '${psBashPath}' -c 'source <(printf %s ${encoded} | base64 -d)'; exit $LASTEXITCODE`;
+  return `& '${psBashPath}' -c '${escapeSingleQuoted(commandLine)}'; exit $LASTEXITCODE`;
 }
 
 function emit(payload) {
@@ -144,8 +137,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  canUseHereString,
-  canUseSingleQuotedString,
   findGitBash,
   isAlreadyWrapped,
   wrapForPowerShell,

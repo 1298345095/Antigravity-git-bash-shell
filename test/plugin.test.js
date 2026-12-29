@@ -48,7 +48,7 @@ test('hooks.json invokes scripts\\run.cmd', () => {
   assert.ok(fs.existsSync(runnerCmdPath));
 });
 
-test('wrapForPowerShell keeps safe commands readable and uses quote-free base64 for PS 5.1 edge cases', () => {
+test('wrapForPowerShell keeps commands readable for pwsh and uses base64 only for edge cases', () => {
   const bashPath = 'D:\\Git\\bin\\bash.exe';
 
   const simple = wrapForPowerShell(`rg -g 'Cargo.toml' crates`, bashPath);
@@ -66,18 +66,45 @@ test('wrapForPowerShell keeps safe commands readable and uses quote-free base64 
   assert.ok(isAlreadyWrapped(multiline, bashPath));
 
   const withDoubleQuotes = wrapForPowerShell('echo "hello world"', bashPath);
-  assert.match(withDoubleQuotes, /source <\(printf %s [A-Za-z0-9+/=]+ \| base64 -d\)/);
-  assert.equal(withDoubleQuotes.includes('"'), false);
+  assert.equal(
+    withDoubleQuotes,
+    `& 'D:\\Git\\bin\\bash.exe' -c 'echo "hello world"'; exit $LASTEXITCODE`,
+  );
   assert.ok(isAlreadyWrapped(withDoubleQuotes, bashPath));
 
+  const multilineWithDoubleQuotes = wrapForPowerShell('echo "line 1"\necho \'line 2\'', bashPath);
+  assert.equal(
+    multilineWithDoubleQuotes,
+    "& 'D:\\Git\\bin\\bash.exe' -c @'\necho \"line 1\"\necho 'line 2'\n'@; exit $LASTEXITCODE",
+  );
+  assert.ok(isAlreadyWrapped(multilineWithDoubleQuotes, bashPath));
+
   const withTrailingBackslash = wrapForPowerShell('echo a\\', bashPath);
-  assert.match(withTrailingBackslash, /source <\(printf %s /);
+  assert.equal(
+    withTrailingBackslash,
+    `& 'D:\\Git\\bin\\bash.exe' -c 'echo a\\'; exit $LASTEXITCODE`,
+  );
+  assert.ok(isAlreadyWrapped(withTrailingBackslash, bashPath));
 
   const withTerminator = wrapForPowerShell("cat <<'EOF'\n'@\nEOF", bashPath);
-  assert.match(withTerminator, /source <\(printf %s /);
+  assert.equal(
+    withTerminator,
+    "& 'D:\\Git\\bin\\bash.exe' -c 'cat <<''EOF''\n''@\nEOF'; exit $LASTEXITCODE",
+  );
+  assert.ok(isAlreadyWrapped(withTerminator, bashPath));
+
+  const withCurlyQuotes = wrapForPowerShell('echo "it\u2019s \u2018ok\u2019"', bashPath);
+  assert.equal(
+    withCurlyQuotes,
+    `& 'D:\\Git\\bin\\bash.exe' -c 'echo "it\u2019\u2019s \u2018\u2018ok\u2019\u2019"'; exit $LASTEXITCODE`,
+  );
+  assert.ok(isAlreadyWrapped(withCurlyQuotes, bashPath));
 
   const withCarriageReturn = wrapForPowerShell('echo 1\r\necho 2', bashPath);
-  assert.match(withCarriageReturn, /source <\(printf %s /);
+  assert.match(withCarriageReturn, /source <\(printf %s [A-Za-z0-9+/=]+ \| base64 -d\)/);
+
+  const withNullByte = wrapForPowerShell('echo a\0b', bashPath);
+  assert.match(withNullByte, /source <\(printf %s /);
 });
 
 test('hook command executes via cmd.exe with PATH and cleans NODE_OPTIONS', { skip: process.platform !== 'win32' }, () => {
@@ -167,19 +194,19 @@ test('hook command falls back to APPDATA fnm alias when PATH has no node', { ski
   }
 });
 
-test('wrapped commands execute identically in both pwsh and Windows PowerShell 5.1', { skip: process.platform !== 'win32' }, () => {
+test('wrapped commands execute identically in pwsh', { skip: process.platform !== 'win32' }, () => {
   const bashPath = findGitBash();
   if (!bashPath) return;
 
-  const shells = ['powershell.exe'];
-  if (childProcess.spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0) {
-    shells.push('pwsh');
+  if (childProcess.spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status !== 0) {
+    return;
   }
 
   const cases = [
     `echo 'single' && printf '%s\\n' ok`,
     `echo "double quoted" && echo 'single'`,
     `echo "escaped \\"quote\\" and \\\\backslash\\\\"`,
+    `echo "it\u2019s \u2018ok\u2019"`,
     `echo a\\`,
     "cat <<'EOF'\nhello 'single' \\back\\\nEOF",
     "cat <<'EOF'\n'@\nEOF",
@@ -191,15 +218,12 @@ test('wrapped commands execute identically in both pwsh and Windows PowerShell 5
     const expected = childProcess.spawnSync(bashPath, ['-c', commandLine], {
       encoding: 'utf8',
     });
+    const actual = childProcess.spawnSync('pwsh', ['-NoProfile', '-Command', wrapped], {
+      encoding: 'utf8',
+    });
 
-    for (const shell of shells) {
-      const actual = childProcess.spawnSync(shell, ['-NoProfile', '-Command', wrapped], {
-        encoding: 'utf8',
-      });
-
-      assert.equal(actual.status, expected.status, `[${shell}] exit code mismatch for: ${commandLine}`);
-      assert.equal(actual.stdout, expected.stdout, `[${shell}] stdout mismatch for: ${commandLine}`);
-      assert.equal(actual.stderr, expected.stderr, `[${shell}] stderr mismatch for: ${commandLine}`);
-    }
+    assert.equal(actual.status, expected.status, `[pwsh] exit code mismatch for: ${commandLine}`);
+    assert.equal(actual.stdout, expected.stdout, `[pwsh] stdout mismatch for: ${commandLine}`);
+    assert.equal(actual.stderr, expected.stderr, `[pwsh] stderr mismatch for: ${commandLine}`);
   }
 });

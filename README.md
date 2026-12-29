@@ -2,7 +2,7 @@
 
 本地一键开关插件：在 Windows 下通过 `PreToolUse` Hook 将 Antigravity 的 `run_command` 工具自动转交给 **Git Bash** 执行，并配套注入 Bash 规则覆盖默认的 PowerShell 语法假设。
 
-本版本为 **Node.js + `scripts\run.cmd` 实现**（冷启动快），同时兼容 `pwsh`（PowerShell 7）和旧版 Windows PowerShell 5.1（`powershell.exe`）。
+本版本为 **Node.js + `scripts\run.cmd` 实现**（冷启动快），面向 `pwsh`（PowerShell 7.3+，不再兼容旧版 Windows PowerShell 5.1）。
 
 ## 默认状态
 
@@ -16,9 +16,9 @@
    - `scripts/run.cmd` 会清空 `NODE_OPTIONS`，按 `NODE_BIN` → `PATH` → 常见 Node / 版本管理器路径（`FNM_DIR`、`%APPDATA%\fnm\aliases\default`、`NVM_SYMLINK`、Volta、Scoop、`Program Files\nodejs`）顺序查找 `node.exe`，避免系统环境变量里 `%APPDATA%` 未展开导致找不到 `node`。
 2. **命令包装（`scripts/wrap-git-bash.js`）**：
    - 在每次 `run_command` 执行前拦截 `CommandLine`；
-   - 不含双引号 `"` 且不以 `\` 结尾的单行命令：直接使用 PowerShell 单引号字符串包装（仅将 `'` 转义为 `''`）：`& '...\bash.exe' -c '<cmd>'; exit $LASTEXITCODE`；
-   - 不含双引号 `"`、不以 `\` 结尾且不含顶格 `'@` 的多行命令 / heredoc：使用 PowerShell 单引号 here-string 透传：`& '...\bash.exe' -c @'\n...\n'@; exit $LASTEXITCODE`；
-   - 含双引号 `"`、末尾 `\`、`\r`、`\0` 或顶格 `'@` 的命令：回退到无双引号的 UTF-8 Base64 透传（`source <(printf %s <b64> | base64 -d)`），同时兼容 `pwsh` 7 和旧版 Windows PowerShell 5.1。
+   - 多行命令 / heredoc（不含 `\r`、`\0` 且不含顶格 `'@`）：使用 PowerShell 单引号 here-string 透传：`& '...\bash.exe' -c @'\n...\n'@; exit $LASTEXITCODE`；
+   - 单行命令，或含顶格 `'@` 的多行命令（不含 `\r`、`\0`）：直接使用 PowerShell 单引号字符串包装（自动转义 ASCII 与弯单引号）：`& '...\bash.exe' -c '<cmd>'; exit $LASTEXITCODE`；
+   - 含 `\r`、`\0` 的极少数边界情况：回退到 UTF-8 Base64 透传（`source <(printf %s <b64> | base64 -d)`）。
 3. **配套规则（`rules/AGENTS.md`）**：
    - 仅在插件启用时生效，告知 Agent 直接编写 POSIX/Bash 语法，覆盖全局 `AGENTS.md` 中的 PowerShell 约束。
 
